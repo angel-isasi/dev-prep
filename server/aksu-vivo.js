@@ -121,6 +121,8 @@ export function armarAksuVivo(cuerpo) {
   const codigo = recortar(cuerpo?.codigo, TOPES.codigo);
   const perfil = recortar(cuerpo?.perfil, TOPES.perfil);
   const catalogo = compactarCatalogo(recortar(cuerpo?.catalogo, TOPES.catalogo));
+  // Por voz importa que empiece a hablar rápido: piensa menos (y sale más barato)
+  const porVoz = cuerpo?.porVoz === true && !!pregunta;
 
   // La conversación de hoy como turnos de verdad: así recuerda lo que se dijo y sigue el hilo
   const turnos = (Array.isArray(cuerpo?.historial) ? cuerpo.historial : [])
@@ -138,6 +140,9 @@ export function armarAksuVivo(cuerpo) {
     momento ? `<momento>\n${momento}\n</momento>` : "",
     pregunta ? `Él te dice: ${pregunta}` : "No te dijo nada: intervienes por tu cuenta según el momento.",
     cuerpo?.ingles === true ? "Responde esta vez en inglés sencillo." : "",
+    porVoz
+      ? "Te habla por voz, en una conversación de ida y vuelta: ya oyó una muletilla corta tuya (\"A ver\"), así que entra directo sin repetirla. Tu primera frase, de pocas palabras; en total de 1 a 3 frases, salvo que te pida explicar algo a fondo. Si te corta a la mitad, sigue con lo que él dice."
+      : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -148,7 +153,7 @@ export function armarAksuVivo(cuerpo) {
   if (catalogo) system.push({ type: "text", text: `Catálogo de la app (ids para abrir_ejercicio y abrir_tema):\n${catalogo}` });
   system.at(-1).cache_control = { type: "ephemeral", ttl: "1h" };
 
-  return { system, messages: [...turnos, { role: "user", content: ahora }], esfuerzo: pregunta ? "medium" : "low" };
+  return { system, messages: [...turnos, { role: "user", content: ahora }], esfuerzo: pregunta && !porVoz ? "medium" : "low" };
 }
 
 /**
@@ -201,11 +206,18 @@ export function accionValida(nombre, datos) {
  */
 export function responderEnVivo(cliente, pedido, modelo = MODELO_AKSU) {
   const codificar = new TextEncoder();
+  let flujo = null;
   const cuerpo = new ReadableStream({
     async start(control) {
-      const enviar = (obj) => control.enqueue(codificar.encode(`${JSON.stringify(obj)}\n`));
+      const enviar = (obj) => {
+        try {
+          control.enqueue(codificar.encode(`${JSON.stringify(obj)}\n`));
+        } catch {
+          // te fuiste a mitad de respuesta: ya no hay a quién mandarle
+        }
+      };
       try {
-        const flujo = cliente.beta.messages.stream({
+        flujo = cliente.beta.messages.stream({
           model: modelo,
           max_tokens: 8000,
           // Si el modelo declina por sus filtros de seguridad, el servidor sigue con otro modelo (el pequeño no tiene ese respaldo)
@@ -237,8 +249,16 @@ export function responderEnVivo(cliente, pedido, modelo = MODELO_AKSU) {
         console.error("aksu-vivo", e?.status ?? "", e?.message ?? e); // queda en los registros de Vercel
         enviar({ t: "error", error: mensajeDeError(e) });
       } finally {
-        control.close();
+        try {
+          control.close();
+        } catch {
+          // ya la cerró quien pidió (te cortó a la mitad)
+        }
       }
+    },
+    // Lo interrumpiste: se deja de pedir (y de pagar) el resto de la respuesta
+    cancel() {
+      flujo?.abort?.();
     },
   });
   return new Response(cuerpo, { status: 200, headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" } });

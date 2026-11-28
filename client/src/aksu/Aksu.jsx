@@ -675,8 +675,8 @@ function Suelta({ e }) {
         onPointerUp={alSoltar}
         onPointerCancel={alSoltar}
         onClick={alTocar}
-        aria-label={`Abrir a ${NOMBRE} (Alt + A). Para hablarle por voz: Ctrl + Espacio. Su libro abre lo que ha anotado de ti.`}
-        title={`${NOMBRE} · Ctrl + Espacio para hablarle · ${g.usd.toFixed(2)} de ${g.tope} USD este mes${g.modelo ? ` · respondió ${g.modelo}` : ""}`}
+        aria-label={`Abrir a ${NOMBRE} (Alt + A). Para conversar por voz: Ctrl + Espacio. Su libro abre lo que ha anotado de ti.`}
+        title={`${NOMBRE} · Ctrl + Espacio para conversar por voz · ${g.usd.toFixed(2)} de ${g.tope} USD este mes${g.modelo ? ` · respondió ${g.modelo}` : ""}`}
       >
         <Figura estado={estado} />
         {e.sinLeer > 0 && <b className={estilos.sinLeer}>{e.sinLeer}</b>}
@@ -685,7 +685,7 @@ function Suelta({ e }) {
       <div className={estilos.junto} data-lado={lado} data-alto={alto}>
         {e.oyendo !== null ? (
           <button type="button" className={estilos.globo} onClick={escuchar}>
-            <small className={estilos.oyendo}>Te escucho. Ctrl + Espacio para enviar</small>
+            <small className={estilos.oyendo}>{e.oyendo ? "Te escucho · respondo cuando hagas una pausa" : "Te escucho · Ctrl + Espacio para terminar"}</small>
             {e.oyendo || "..."}
           </button>
         ) : e.reto ? (
@@ -812,7 +812,7 @@ export function Aksu() {
         </span>
         <div>
           <strong>{NOMBRE}</strong>
-          <small>{e.pensando ? "pensando..." : oyendo || e.oyendo !== null ? "te escucho..." : enBloque ? "cuidando tu bloque" : revisando ? "solo reviso" : callado ? "en silencio" : NOMBRE_NIVEL[e.nivel]}</small>
+          <small>{e.pensando ? "pensando..." : oyendo || e.oyendo !== null ? "te escucho..." : e.conversando ? "conversando · háblame para cortarme" : enBloque ? "cuidando tu bloque" : revisando ? "solo reviso" : callado ? "en silencio" : NOMBRE_NIVEL[e.nivel]}</small>
         </div>
         <nav className={estilos.pestanas} aria-label="Secciones de Aksu">
           {[

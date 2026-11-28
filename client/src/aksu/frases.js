@@ -28,3 +28,27 @@ export function frasesListas(nuevo, final = false) {
     .filter((f) => /[a-záéíóúñ0-9]/i.test(f));
   return { frases, usado: corte };
 }
+
+// ---------- Conversación por voz ----------
+const palabras = (t) =>
+  String(t ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .match(/[a-z0-9ñ]+/g) ?? [];
+
+/**
+ * ¿Lo que oyó el micrófono es la propia voz de Aksu saliendo por los parlantes? Pasa si no usas
+ * audífonos. Es eco si casi todas las palabras oídas están en lo que él acaba de decir.
+ * Una sola palabra suelta no cuenta como que le hablaste (tos, ruido, un "eh").
+ */
+export function esEco(oido, hablado) {
+  const oidas = palabras(oido);
+  if (oidas.length < 2) return true;
+  const suyas = new Set(palabras(hablado));
+  const repetidas = oidas.filter((p) => suyas.has(p)).length;
+  return repetidas / oidas.length >= 0.6;
+}
+
+/** ¿Te estás despidiendo? Entonces responde y deja de escuchar. */
+export const esDespedida = (texto) => /^\s*(chau|chao|adi[oó]s|bye|nos vemos|hasta luego|eso es todo|ya terminamos|terminamos|listo,? gracias|gracias,? eso es todo)\b/i.test(String(texto ?? ""));

@@ -147,18 +147,19 @@ export async function pedirIa(pedido) {
 /**
  * Conversa con Aksu en vivo: la respuesta llega a trozos mientras se escribe (server/aksu-vivo.js).
  * @param {object} pedido  { pregunta, momento, datos, codigo, historial, catalogo, ingles }
- * @param {{ alTexto?: (trozo: string, todo: string) => void }} [opciones]  alTexto: cada trozo que llega
+ * @param {{ alTexto?: (trozo: string, todo: string) => void, signal?: AbortSignal }} [opciones]  alTexto: cada trozo que llega; signal: para cortarlo
  * @returns {Promise<{ texto: string, acciones: { nombre: string, datos: object }[], error: string|null }>}
  */
-export async function conversarIa(pedido, { alTexto } = {}) {
+export async function conversarIa(pedido, { alTexto, signal } = {}) {
   if (usoIa().usd >= topeIa()) throw new Error(`Llegaste a tu tope de IA de este mes (${topeIa()} USD). Puedes subirlo en "Uso de IA".`);
   const perfil = await import("./perfil-tutor.js").then((m) => m.perfilTutor()).catch(() => "");
   const r = await fetch("/api/ia", {
     method: "POST",
     headers: { "content-type": "application/json", "x-clave": claveIa() },
     body: JSON.stringify({ ...pedido, tarea: "aksu-vivo", ...(perfil ? { perfil } : {}) }),
-    signal: AbortSignal.timeout(118_000),
+    signal: signal ? AbortSignal.any([AbortSignal.timeout(118_000), signal]) : AbortSignal.timeout(118_000),
   }).catch((e) => {
+    if (signal?.aborted) throw Object.assign(new Error("Cortado"), { cortado: true });
     throw new Error(e?.name === "TimeoutError" ? "Tardé demasiado en pensar. Dímelo otra vez." : "Sin conexión: necesito internet para pensar.");
   });
   if (r.status === 401) {

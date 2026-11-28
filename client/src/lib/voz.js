@@ -230,6 +230,44 @@ export function escucharVoz() {
 }
 
 /**
+ * Oído continuo para conversar: entrega lo que vas diciendo mientras hablas (texto confirmado y lo
+ * que todavía está a medias) y no se corta en las pausas. El navegador lo apaga solo tras un rato
+ * de silencio: alTerminar avisa para volver a encenderlo.
+ * @param {{ lang?: string, alOir: (final: string, parcial: string) => void, alTerminar?: (error?: Error & { grave?: boolean }) => void }} opciones
+ * @returns {{ detener: () => void } | null}
+ */
+export function oir({ lang = "es-PE", alOir, alTerminar }) {
+  const Clase = Reconocedor();
+  if (!Clase) return null;
+  const r = new Clase();
+  r.lang = lang;
+  r.continuous = true;
+  r.interimResults = true;
+  let error;
+  r.onresult = (e) => {
+    let final = "";
+    let parcial = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const t = e.results[i][0].transcript.trim();
+      if (e.results[i].isFinal) final = `${final} ${t}`.trim();
+      else parcial = `${parcial} ${t}`.trim();
+    }
+    alOir(final, parcial);
+  };
+  r.onerror = (e) => {
+    // "no-speech" y "aborted" son normales (silencio largo, o lo apagamos nosotros)
+    if (e.error === "no-speech" || e.error === "aborted") return;
+    error = Object.assign(
+      new Error(e.error === "network" ? "Conversar por voz necesita internet en este navegador." : e.error === "not-allowed" ? "Permite el micrófono para hablarme." : "No te escuché bien."),
+      { grave: ["network", "not-allowed", "service-not-allowed", "audio-capture"].includes(e.error) },
+    );
+  };
+  r.onend = () => alTerminar?.(error);
+  r.start();
+  return { detener: () => r.abort() };
+}
+
+/**
  * Dictado largo (respuestas de entrevista): escucha sin cortarse en las pausas hasta que llames a
  * detener(), y va entregando el texto reconocido.
  * @param {{ lang?: string, alTexto: (texto: string) => void, alTerminar?: (error?: Error) => void }} opciones

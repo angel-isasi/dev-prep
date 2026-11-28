@@ -74,6 +74,9 @@ export function crearApp(deps) {
   app.all("/api/ia", async (req, res) => {
     if (req.method !== "GET" && req.method !== "POST") return res.status(405).json({ error: "Método no permitido" });
     try {
+      // Si la app corta (lo interrumpiste hablando), también se corta el pedido a la IA
+      const cortado = new AbortController();
+      res.on("close", () => !res.writableEnded && cortado.abort());
       const headers = { accept: "application/json" };
       if (req.get("x-clave")) headers["x-clave"] = req.get("x-clave");
       if (req.method === "POST") headers["content-type"] = "application/json";
@@ -81,7 +84,7 @@ export function crearApp(deps) {
         method: req.method,
         headers,
         body: req.method === "POST" ? JSON.stringify(req.body ?? {}) : undefined,
-        signal: AbortSignal.timeout(["aksu-vivo", "cv-oferta"].includes(req.body?.tarea) ? 117_000 : 62_000),
+        signal: AbortSignal.any([AbortSignal.timeout(["aksu-vivo", "cv-oferta"].includes(req.body?.tarea) ? 117_000 : 62_000), cortado.signal]),
       });
       // Aksu en vivo responde a trozos (líneas JSON): se van pasando tal cual llegan, sin esperar el final
       if ((r.headers.get("content-type") ?? "").includes("ndjson") && r.body) {

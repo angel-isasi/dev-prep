@@ -54,6 +54,13 @@ describe("armarAksuVivo", () => {
     expect(p.esfuerzo).toBe("medium");
   });
 
+  it("por voz piensa menos y pide una primera frase corta", () => {
+    const p = armarAksuVivo({ pregunta: "¿qué es un closure?", porVoz: true });
+    expect(p.esfuerzo).toBe("low");
+    expect(p.messages.at(-1).content).toContain("Te habla por voz");
+    expect(armarAksuVivo({ pregunta: "hola" }).messages.at(-1).content).not.toContain("Te habla por voz");
+  });
+
   it("lo que te acaba de decir no se manda dos veces", () => {
     const p = armarAksuVivo({ pregunta: "ábreme uno", historial: [{ de: "jarvis", texto: "Hola." }, { de: "yo", texto: "ábreme uno" }] });
     expect(p.messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);

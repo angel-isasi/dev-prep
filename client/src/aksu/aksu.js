@@ -6,10 +6,10 @@ import { claveIa, conversarIa, estadoIa, topeIa, ultimoModeloIa, usoIa } from ".
 import { almacen } from "../lib/visita.js";
 import { callarLocal, decirLocal, generarLocal, reproducirLocal } from "./voz-local.js";
 import { descargarVozWeb, vocesWebGuardadas } from "./voz-web.js";
-import { frasesListas, paraVoz } from "./frases.js";
+import { esDespedida, esEco, frasesListas, paraVoz } from "./frases.js";
 
 export { paraVoz };
-import { callar, decir, dictar, hayVozEn, microDisponible, vocesListas } from "../lib/voz.js";
+import { callar, decir, hayVozEn, microDisponible, oir, vocesListas } from "../lib/voz.js";
 import { cargarPlan } from "../lib/plan-junior.js";
 import { resumenParaAksu } from "../lib/cv-oferta.js";
 import {
@@ -62,7 +62,7 @@ function leer() {
 }
 
 // Lo que no se guarda: vive solo mientras la pestaña está abierta
-const PASAJERO = { abierto: false, vista: "charla", pensando: false, sinLeer: 0, sesion: null, pantalla: "", ejercicio: null, entrevista: null, oyendo: null, vocesLocales: [], vocesWeb: [], descargaVoz: null, reto: null, marca: null, frente: false, ir: null, navegar: null, uso: null, distraidoCon: null };
+const PASAJERO = { abierto: false, vista: "charla", pensando: false, sinLeer: 0, sesion: null, pantalla: "", ejercicio: null, entrevista: null, oyendo: null, conversando: false, vocesLocales: [], vocesWeb: [], descargaVoz: null, reto: null, marca: null, frente: false, ir: null, navegar: null, uso: null, distraidoCon: null };
 let estado = { ...leer(), ...PASAJERO };
 const oyentes = new Set();
 
@@ -113,7 +113,7 @@ export async function pedirAvisos() {
 }
 
 /** ¿Puede intervenir por su cuenta? En silencio o cuidando un bloque de concentración, no. */
-export const puedeSolo = () => estado.modo !== "revisando" && !enSilencio(estado, Date.now()) && !bloqueActivo(estado.bloque, Date.now()) && !estado.entrevista;
+export const puedeSolo = () => !charla && estado.modo !== "revisando" && !enSilencio(estado, Date.now()) && !bloqueActivo(estado.bloque, Date.now()) && !estado.entrevista;
 
 /**
  * Qué estás haciendo: "estudio" (te acompaña, te pregunta, te avisa) o "revisando" (solo entraste a
@@ -231,32 +231,144 @@ function enVozAlta(texto, idioma) {
 /** Dice una frase de muestra con la voz y el tono elegidos (el botón Probar). */
 export const probarVoz = () => vocesListas().then(() => enVozAlta("Soy Aksu. Llevas tres ejercicios hoy y dos los resolviste mirando. Así no vale.", "es"));
 
-// ---------- Hablarle por voz (Ctrl + Espacio) ----------
-let sesionVoz = null;
+// ---------- Conversar por voz (Ctrl + Espacio) ----------
+// Como una llamada: lo enciendes una vez y se turnan solos. Te escucha; cuando haces una pausa,
+// responde hablando; al terminar vuelve a escucharte. Si le hablas mientras responde, se calla y te
+// escucha. Se termina con Ctrl + Espacio, despidiéndote o si pasas un rato sin decir nada.
+const PAUSA_FIN = 900; // silencio tras tu última palabra confirmada: terminaste de hablar
+const PAUSA_PARCIAL = 1600; // si lo último quedó a medias, espera un poco más por si sigues
+const SIN_HABLAR = 20_000; // escuchando y no dices nada: se termina la conversación
+const COLA_ECO = 2000; // justo después de que habla, lo que oye puede ser todavía su propia voz
+
+/** @type {null | { lang: string, fase: "oyendo"|"respondiendo", dicho: string, parcial: string, hablado: string, desde: number, turno: number, oido: { detener: () => void } | null, fin?: number, inactivo?: number }} */
+let charla = null;
+
 /**
- * Empieza a escucharte; al volver a llamarla (o al callarte) manda lo que dijiste. Sirve con el chat
- * cerrado: lo que vas diciendo se ve junto a la figura y él responde en voz alta.
+ * Ctrl + Espacio. Sin conversación: la empieza. Escuchándote: manda lo que dijiste (o, si no dijiste
+ * nada, la termina). Mientras responde: lo cortas y te escucha.
  */
 export function escuchar() {
-  if (sesionVoz) return sesionVoz.detener();
-  if (!microDisponible()) return hablar({ texto: "Este navegador no permite dictado por voz. Usa Chrome o Edge.", frente: false });
+  if (charla) {
+    if (charla.fase === "respondiendo") return interrumpir("");
+    return charla.dicho || charla.parcial ? enviarTurno() : terminarCharla();
+  }
+  if (!microDisponible()) return hablar({ texto: "Este navegador no permite hablarme por voz. Usa Chrome o Edge.", frente: false });
   silencio();
-  let dicho = "";
-  // Si le hablas, te responde hablando: la voz queda encendida
-  cambiar({ oyendo: "", voz: true });
   const ingles = enFranjaIngles(new Date().getHours(), estado.franjaIngles);
-  sesionVoz = dictar({
-    lang: ingles ? "en-US" : "es-PE",
-    alTexto: (t) => {
-      dicho = `${dicho} ${t}`.trim();
-      cambiar({ oyendo: dicho });
-    },
-    alTerminar: () => {
-      sesionVoz = null;
-      cambiar({ oyendo: null });
-      if (dicho) decirle(dicho);
+  charla = { lang: ingles ? "en-US" : "es-PE", fase: "oyendo", dicho: "", parcial: "", hablado: "", desde: 0, turno: 0, oido: null };
+  // Si le hablas, te responde hablando: la voz queda encendida
+  cambiar({ oyendo: "", conversando: true, voz: true });
+  prepararRellenos(ingles ? "en" : "es");
+  encenderOido(charla);
+  esperarQueHables();
+}
+
+/** Termina la conversación por voz. */
+export function terminarCharla() {
+  const c = charla;
+  if (!c) return;
+  charla = null;
+  clearTimeout(c.fin);
+  clearTimeout(c.inactivo);
+  c.oido?.detener();
+  cambiar({ oyendo: null, conversando: false });
+}
+
+function encenderOido(c) {
+  c.oido = oir({
+    lang: c.lang,
+    alOir: (final, parcial) => charla === c && alOir(c, final, parcial),
+    alTerminar: (error) => {
+      if (charla !== c) return;
+      if (error?.grave) {
+        terminarCharla();
+        return hablar({ texto: error.message, frente: false });
+      }
+      // El navegador apaga el micrófono tras un silencio largo: se vuelve a encender
+      setTimeout(() => charla === c && encenderOido(c), 250);
     },
   });
+}
+
+function alOir(c, final, parcial) {
+  if (c.fase === "respondiendo") {
+    // ¿Le hablaste tú o es su propia voz saliendo por los parlantes?
+    const oido = `${final} ${parcial}`.trim();
+    if (!esEco(oido, c.hablado)) interrumpir(oido);
+    return;
+  }
+  const recien = Date.now() - c.desde < COLA_ECO;
+  if (final && !(recien && esEco(final, c.hablado))) c.dicho = `${c.dicho} ${final}`.trim();
+  c.parcial = recien && esEco(parcial, c.hablado) ? "" : parcial;
+  const todo = `${c.dicho} ${c.parcial}`.trim();
+  if (!todo) return;
+  cambiar({ oyendo: todo });
+  clearTimeout(c.inactivo);
+  clearTimeout(c.fin);
+  c.fin = setTimeout(enviarTurno, c.parcial ? PAUSA_PARCIAL : PAUSA_FIN);
+}
+
+function esperarQueHables() {
+  const c = charla;
+  clearTimeout(c.inactivo);
+  c.inactivo = setTimeout(() => charla === c && c.fase === "oyendo" && !c.dicho && !c.parcial && terminarCharla(), SIN_HABLAR);
+}
+
+/** Hiciste una pausa: lo que dijiste va a Aksu, y al terminar de responder vuelve a escucharte. */
+function enviarTurno() {
+  const c = charla;
+  if (!c || c.fase !== "oyendo") return;
+  clearTimeout(c.fin);
+  clearTimeout(c.inactivo);
+  const texto = `${c.dicho} ${c.parcial}`.trim();
+  c.dicho = "";
+  c.parcial = "";
+  if (!texto) return esperarQueHables();
+  const turno = ++c.turno;
+  Object.assign(c, { fase: "respondiendo", hablado: "" });
+  cambiar({ oyendo: null });
+  const despedida = esDespedida(texto);
+  Promise.resolve(decirle(texto, { porVoz: true }))
+    .catch(() => {})
+    .then(() => colaActual?.fin())
+    .then(() => {
+      if (charla !== c || c.turno !== turno) return; // lo interrumpiste: ya te está escuchando
+      if (despedida) return terminarCharla();
+      Object.assign(c, { fase: "oyendo", desde: Date.now() });
+      cambiar({ oyendo: "" });
+      esperarQueHables();
+    });
+}
+
+/** Le hablaste encima: se calla, deja de pedir la respuesta y te escucha. */
+function interrumpir(oido) {
+  const c = charla;
+  if (!c) return;
+  c.turno++;
+  cortarRespuesta();
+  Object.assign(c, { fase: "oyendo", dicho: "", parcial: oido, desde: 0 });
+  cambiar({ oyendo: oido });
+  if (oido) {
+    clearTimeout(c.fin);
+    c.fin = setTimeout(enviarTurno, PAUSA_PARCIAL);
+  } else esperarQueHables();
+}
+
+// Muletillas que dice apenas terminas de hablar, mientras piensa: la espera se siente mucho menor.
+// Se preparan al empezar la conversación para que suenen al instante.
+const RELLENOS = { es: ["A ver.", "Mmm, a ver.", "Ya, mira.", "Déjame ver.", "Okey."], en: ["Let me see.", "Hmm, okay.", "Right.", "Okay, so."] };
+const rellenosListos = new Map();
+function prepararRellenos(idioma) {
+  for (const t of RELLENOS[idioma]) {
+    const clave = `${idioma}|${estado.vozNombre}|${estado.vozTono}|${t}`;
+    if (!rellenosListos.has(clave)) rellenosListos.set(clave, prepararFrase(t, idioma).catch(() => null));
+  }
+}
+function unRelleno(idioma) {
+  const t = RELLENOS[idioma][Math.floor(Math.random() * RELLENOS[idioma].length)];
+  const clave = `${idioma}|${estado.vozNombre}|${estado.vozTono}|${t}`;
+  if (!rellenosListos.has(clave)) prepararRellenos(idioma);
+  return { texto: t, listo: rellenosListos.get(clave) };
 }
 
 // ---------- Silencio y bloque de concentración ----------
@@ -400,6 +512,7 @@ export function pareceIngles(texto) {
 export const probarVozIngles = () => vocesListas().then(() => enVozAlta("I am Aksu. You solved three exercises today, and two of them by looking at the answer. That does not count.", "en"));
 
 let enCurso = false;
+let llamadas = 0;
 let turnoVoz = 0;
 
 // ---------- Lo que la app tiene (para que Aksu abra ejercicios y temas por su id) ----------
@@ -417,13 +530,24 @@ async function catalogoApp() {
 
 // ---------- La voz en vivo: frase por frase, mientras llega el resto ----------
 /** Una cola de frases: cada una se prepara apenas llega y suena cuando termina la anterior. */
+let colaActual = null;
+let respuestaEnCurso = null; // para cortar el pedido a la IA si le hablas encima
+
+/** Corta lo que está diciendo y lo que todavía estaba pidiendo a la IA. */
+function cortarRespuesta() {
+  respuestaEnCurso?.abort();
+  respuestaEnCurso = null;
+  silencio();
+}
+
 function colaDeVoz(enIngles) {
   const mio = ++turnoVoz;
   callar();
   callarLocal();
   let cadena = Promise.resolve();
   let generando = Promise.resolve();
-  return (frase) => {
+  const decirFrase = (frase) => {
+    if (charla) charla.hablado += ` ${frase}`;
     const idioma = enIngles || pareceIngles(frase) ? "en" : "es";
     // Se prepara apenas termina la anterior (no todas a la vez), mientras suena la que va delante
     const lista = (generando = generando.then(() => (mio === turnoVoz ? prepararFrase(frase, idioma) : () => Promise.resolve())));
@@ -431,8 +555,20 @@ function colaDeVoz(enIngles) {
       if (mio !== turnoVoz) return;
       const sonar = await lista;
       if (mio === turnoVoz) await sonar();
-    });
+    }).catch(() => {});
   };
+  /** Un sonido ya preparado (la muletilla): suena primero, mientras se genera la primera frase. */
+  decirFrase.sonar = ({ texto, listo }) => {
+    if (charla) charla.hablado += ` ${texto}`;
+    cadena = cadena.then(async () => {
+      const sonar = mio === turnoVoz && (await listo);
+      if (sonar && mio === turnoVoz) await sonar();
+    }).catch(() => {});
+  };
+  /** Termina cuando acabó de decir todo (o lo callaron). */
+  decirFrase.fin = () => cadena;
+  colaActual = decirFrase;
+  return decirFrase;
 }
 
 /** Prepara una frase (genera el audio neuronal si hay) y devuelve con qué hacerla sonar. */
@@ -492,9 +628,10 @@ function ejecutar(acciones, enMensaje, desdeTi) {
  * @param {boolean} [p.solo]     interviene por su cuenta: se calla si pediste silencio o estás en un bloque
  * @param {string} [p.ir]        parte de la pantalla a la que se acerca al decirlo
  * @param {boolean} [p.frente]   se pone delante
+ * @param {boolean} [p.porVoz]   se lo dijiste hablando: suena una muletilla al instante y responde corto
  * @returns {Promise<{ mensaje: string } | null>}
  */
-export async function pensar({ momento = "", pregunta = "", tipo = "", ingles = false, solo = false, ir, frente } = {}) {
+export async function pensar({ momento = "", pregunta = "", tipo = "", ingles = false, solo = false, ir, frente, porVoz = false } = {}) {
   if (solo && !puedeSolo()) return null;
   if (enCurso && !pregunta) return null; // no se pisa a sí mismo; lo que tú preguntas siempre pasa
   if (!(await hayIa())) {
@@ -502,10 +639,14 @@ export async function pensar({ momento = "", pregunta = "", tipo = "", ingles = 
     return null;
   }
   enCurso = true;
+  const llamada = ++llamadas;
   cambiar({ pensando: true });
   const enIngles = ingles || enFranjaIngles(new Date().getHours(), estado.franjaIngles);
   const en = Date.now();
   const decirFrase = estado.voz ? colaDeVoz(enIngles) : null;
+  if (porVoz && decirFrase) decirFrase.sonar(unRelleno(enIngles ? "en" : "es"));
+  const corte = new AbortController();
+  respuestaEnCurso = corte;
   let dicho = 0; // caracteres del texto hablable que ya se mandaron a la voz
   let creado = false;
   let ultimoTexto = null; // el texto que espera su cuadro para dibujarse
@@ -542,13 +683,21 @@ export async function pensar({ momento = "", pregunta = "", tipo = "", ingles = 
   };
   try {
     const [datos, codigo, catalogo] = await Promise.all([contexto(), codigoActual(), catalogoApp()]);
-    const pedido = { datos, momento, pregunta, historial: historial(), catalogo, ...(codigo ? { codigo } : {}), ...(enIngles ? { ingles: true } : {}) };
+    const pedido = { datos, momento, pregunta, historial: historial(), catalogo, ...(codigo ? { codigo } : {}), ...(enIngles ? { ingles: true } : {}), ...(porVoz ? { porVoz: true } : {}) };
+    if (corte.signal.aborted) return null;
     const r = await conversarIa(pedido, {
+      signal: corte.signal,
       alTexto: (_trozo, todo) => {
+        if (corte.signal.aborted) return;
         mostrar(todo, true);
         hablarLoNuevo(todo, false);
       },
     });
+    // Le hablaste encima: queda lo que alcanzó a decir, sin acciones ni avisos
+    if (corte.signal.aborted) {
+      if (creado) mostrar(`${r.texto.trim()}…`, false);
+      return null;
+    }
     const hizoAlgo = r.acciones.some((a) => a.nombre !== "anotar_en_libro");
     let texto = r.texto.trim() || (hizoAlgo ? "Listo." : "");
     if (r.error && r.texto.trim()) texto = `${texto}\n\n(${r.error})`;
@@ -565,11 +714,19 @@ export async function pensar({ momento = "", pregunta = "", tipo = "", ingles = 
     }
     return texto ? { mensaje: texto } : null;
   } catch (e) {
+    if (corte.signal.aborted || e?.cortado) {
+      if (creado) cambiar((s) => ({ mensajes: s.mensajes.map((m) => (m.en === en && m.de === "aksu" ? { ...m, vivo: false } : m)) }));
+      return null;
+    }
     if (pregunta || creado) hablar({ texto: e.message ?? "No pude responder. Inténtalo otra vez." });
     return null;
   } finally {
-    enCurso = false;
-    cambiar({ pensando: false });
+    if (respuestaEnCurso === corte) respuestaEnCurso = null;
+    // Si lo interrumpiste y ya está respondiendo lo nuevo, no se marca como libre
+    if (llamada === llamadas) {
+      enCurso = false;
+      cambiar({ pensando: false });
+    }
   }
 }
 
@@ -584,13 +741,14 @@ export function iniciarEntrevista() {
     cambiar((e) => (e.entrevista ? { entrevista: { ...e.entrevista, turno: Date.now(), lista: true } } : {}));
   });
 }
-function responderEntrevista(texto) {
+function responderEntrevista(texto, porVoz = false) {
   const { n, turno } = estado.entrevista;
   const segundos = Math.round((Date.now() - turno) / 1000);
   const ultima = n >= PREGUNTAS_ENTREVISTA;
   cambiar({ entrevista: ultima ? null : { n: n + 1, turno: Date.now(), lista: false } });
   return pensar({
     pregunta: texto,
+    porVoz,
     tipo: "entrevista",
     momento: ultima
       ? `Entrevista sorpresa: respondió la última pregunta (${n} de ${PREGUNTAS_ENTREVISTA}) en ${segundos} segundos. Evalúa en una frase y da el veredicto de la entrevista completa. No hagas más preguntas.`
@@ -618,8 +776,12 @@ export async function cerrarDia() {
   });
 }
 
-/** Tú le dices algo. Entiende dos órdenes sin gastar IA: "silencio 30" y "bloque 50". */
-export function decirle(texto) {
+/**
+ * Tú le dices algo. Entiende dos órdenes sin gastar IA: "silencio 30" y "bloque 50".
+ * @param {string} texto
+ * @param {{ porVoz?: boolean }} [opciones]  porVoz: se lo dijiste hablando (conversación por voz)
+ */
+export function decirle(texto, { porVoz = false } = {}) {
   const limpio = String(texto ?? "").trim();
   if (!limpio) return;
   cambiar((e) => ({ mensajes: [...e.mensajes, { de: "yo", texto: limpio, en: Date.now() }].slice(-MAX_MENSAJES) }));
@@ -628,10 +790,10 @@ export function decirle(texto) {
     const minutos = Math.min(180, Number(orden[2]) || 0);
     return /^(silencio|c[aá]llate)/.test(orden[1]) ? silenciar(minutos || 30) : iniciarBloque(minutos || BLOQUE_MIN);
   }
-  if (estado.entrevista) return responderEntrevista(limpio);
+  if (estado.entrevista) return responderEntrevista(limpio, porVoz);
   const ultimo = estado.mensajes.findLast?.((m) => m.de !== "yo");
   const lePreguntaste = ultimo && ultimo.tipo !== "palabra" && (ultimo.pregunta || /\?\s*$/.test(ultimo.texto ?? ""));
-  return pensar({ pregunta: limpio, momento: lePreguntaste ? "Puede que esté respondiendo a la pregunta que le hiciste: si es así, evalúa su respuesta." : "" });
+  return pensar({ pregunta: limpio, porVoz, momento: lePreguntaste ? "Puede que esté respondiendo a la pregunta que le hiciste: si es así, evalúa su respuesta." : "" });
 }
 
 /** A dónde lleva cada destino que puede elegir la IA. */
