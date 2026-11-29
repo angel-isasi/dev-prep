@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NavLink, useLocation } from "react-router";
+import { Link, NavLink, useLocation } from "react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { Llama } from "./Llama.jsx";
 import { api } from "../lib/api.js";
@@ -50,12 +50,13 @@ export function BarraLateral() {
 
   return (
     <aside className={estilos.barra} aria-label="Principal">
-      <div className={estilos.marca}>
+      {/* El logo lleva a Hoy, como en casi toda web */}
+      <Link to="/" className={estilos.marca} aria-label="dev-prep: ir a Hoy" title="Ir a Hoy">
         <span className={estilos.logo} aria-hidden>
           {"</>"}
         </span>
         <span className={estilos.rotulo}>dev-prep</span>
-      </div>
+      </Link>
 
       {/* Buscador global: también se abre con Ctrl+K */}
       <button type="button" className={estilos.buscar} onClick={abrirPaleta}>

@@ -17,6 +17,20 @@
   letter-spacing: -0.01em;
 }
 
+/* El logo es un enlace a Hoy: sin subrayado ni color de enlace */
+a.marca {
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radio-md);
+}
+a.marca:hover .rotulo {
+  opacity: 0.8;
+}
+a.marca:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 .logo {
   display: grid;
   place-items: center;

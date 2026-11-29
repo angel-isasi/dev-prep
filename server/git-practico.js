@@ -89,7 +89,10 @@ async function aplicar(carpeta, ops, rutas, env) {
       await git(carpeta, ["push", "-q", "-u", "origin", "--all"], env);
     } else if (op.op === "companero") {
       // Tu compañera clona, hace sus cambios y los sube: tú todavía no los tienes
-      if (!existsSync(rutas.companero)) await git(path.dirname(rutas.companero), ["clone", "-q", rutas.origen, rutas.companero]);
+      if (!existsSync(rutas.companero)) {
+        await git(path.dirname(rutas.companero), ["clone", "-q", rutas.origen, rutas.companero]);
+        await git(rutas.companero, ["config", "core.hooksPath", ".git/hooks"]);
+      }
       await aplicar(rutas.companero, op.pasos, rutas, COMPANERO);
       await git(rutas.companero, ["push", "-q", "origin", "HEAD"], COMPANERO);
     } else if (op.op === "git") {
@@ -110,6 +113,9 @@ export async function prepararEscenario(escenario, raiz = carpetaGit()) {
   await Promise.all([rutas.repo, rutas.origen, rutas.companero].map((r) => rm(r, { recursive: true, force: true })));
   await mkdir(rutas.repo, { recursive: true });
   await git(rutas.repo, ["init", "-q", "-b", "main"]);
+  // Es un repo de práctica que nunca sale de la laptop: los hooks globales (por ejemplo, uno que
+  // solo deja subir commits con tu correo) no aplican aquí; solo los propios del repo
+  await git(rutas.repo, ["config", "core.hooksPath", ".git/hooks"]);
   // Que tu primer commit no falle si nunca configuraste git en esta laptop
   const nombre = await intentar(git(rutas.repo, ["config", "user.name"]));
   if (!nombre) {
