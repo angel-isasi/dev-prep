@@ -36,7 +36,7 @@ Estudiante de 5.º ciclo de Ingeniería de Sistemas en la UNICA, orientado al de
 
 # EXPERIENCIA
 ## Practicante de Desarrollo Web: RIMAY, portal de la UNICA | Nov 2026 – Actualidad
-Facultad de Ciencias de la Comunicación, Turismo y Arqueología. Equipo de 3 estudiantes.
+Facultad de Ciencias de la Comunicación, Turismo y Arqueología.
 - Desarrollo del módulo de votación del Festival de Cortos con Laravel, Filament y MariaDB: inicio de sesión con Google (OAuth / Socialite) y protección antibots con Cloudflare Turnstile en el endpoint de votos.
 - Configuración de Google Cloud y Cloudflare para el portal, y pruebas de extremo a extremo del flujo de votación.
 - Integración continua con GitHub Actions para ejecutar las pruebas (PHPUnit) en cada pull request. Trabajo con ramas por tarea, commits convencionales y revisión cruzada de código.
